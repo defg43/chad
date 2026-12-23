@@ -361,7 +361,8 @@
     typeof(*(ht).key) _hidden_k = (key_);					\
     size_t _hidden_idx = hash_function(_hidden_k, (ht).capacity);\
     size_t _hidden_tomb = (ht).capacity;					\
-    while ((ht).state[_hidden_idx] != 0) {                	\
+    size_t _hidden_steps = 0;								\
+    while ((ht).state[_hidden_idx] != 0 && _hidden_steps < (ht).capacity) {\
         if ((ht).state[_hidden_idx] == 1 && (ht).key[_hidden_idx] == _hidden_k) {\
             break;											\
         }													\
@@ -369,8 +370,9 @@
             _hidden_tomb = _hidden_idx;						\
         }													\
         _hidden_idx = (_hidden_idx + 1) % (ht).capacity;   	\
+        _hidden_steps++;									\
     }                                                     	\
-    if ((ht).state[_hidden_idx] != 1) {						\
+    if ((ht).state[_hidden_idx] != 1 || _hidden_steps == (ht).capacity) {\
         if (_hidden_tomb != (ht).capacity) {				\
             _hidden_idx = _hidden_tomb;						\
         }													\
@@ -480,7 +482,8 @@
     typeof(*(hs).data) _hidden_v = (value);					\
     size_t _hidden_idx = hashset_function(_hidden_v, (hs).capacity);\
     size_t _hidden_tomb = (hs).capacity;					\
-    while ((hs).state[_hidden_idx] != 0) {      			\
+    size_t _hidden_steps = 0;								\
+    while ((hs).state[_hidden_idx] != 0 && _hidden_steps < (hs).capacity) {\
         if ((hs).state[_hidden_idx] == 1 && (hs).data[_hidden_idx] == _hidden_v) {\
             break;											\
         }													\
@@ -488,8 +491,9 @@
             _hidden_tomb = _hidden_idx;						\
         }													\
         _hidden_idx = (_hidden_idx + 1) % (hs).capacity; 	\
+        _hidden_steps++;									\
     }                                    					\
-    if ((hs).state[_hidden_idx] != 1) {						\
+    if ((hs).state[_hidden_idx] != 1 || _hidden_steps == (hs).capacity) {\
         if (_hidden_tomb != (hs).capacity) {				\
             _hidden_idx = _hidden_tomb;						\
         }													\

@@ -194,6 +194,9 @@ static void destroyRuleBody(rule_node_seq_t body);
 static bool bodyHasStorageKey(rule_node_seq_t body);
 
 static bool ruleHasStorageKey(rule_t *rule) {
+	if(rule->negated) {
+		return false;
+	}
 	if(rule->storage_key.valid) {
 		return true;
 	}

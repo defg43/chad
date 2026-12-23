@@ -273,9 +273,36 @@ static void test_loop_macros(void) {
         opened == 3 && closed == 3 && ran == 3);
 }
 
+static void test_hash_tombstone_saturation(void) {
+    hashtable(int, int) ht = create_hashtable(int, int);
+    for (int i = 0; i < 64; i++) {
+        hashtable_insert(ht, i, i * 10);
+        hashtable_remove(ht, i);
+    }
+    hashtable_insert(ht, 0, 42);
+    hashtable_insert(ht, 99, 990);
+    int *v0 = hashtable_find(ht, 0);
+    int *v99 = hashtable_find(ht, 99);
+    ASSERT_TRUE("hashtable survives full tombstone saturation (key 0)", v0 != NULL && *v0 == 42);
+    ASSERT_TRUE("hashtable survives full tombstone saturation (key 99)", v99 != NULL && *v99 == 990);
+    destroy_hashtable(ht);
+
+    hashset(int) hs = create_hashset(int);
+    for (int i = 0; i < 64; i++) {
+        hashset_insert(hs, i);
+        hashset_remove(hs, i);
+    }
+    hashset_insert(hs, 0);
+    hashset_insert(hs, 99);
+    ASSERT_TRUE("hashset survives full tombstone saturation (key 0)", hashset_contains(hs, 0));
+    ASSERT_TRUE("hashset survives full tombstone saturation (key 99)", hashset_contains(hs, 99));
+    destroy_hashset(hs);
+}
+
 int test_cstl(void) {
     test_stack();
     test_loop_macros();
+    test_hash_tombstone_saturation();
     test_dynarray_find();
     test_dynarray_any_all();
     test_dynarray_reverse();
