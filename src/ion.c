@@ -23,12 +23,14 @@ object_t createEmptyObject() {
 };
 
 object_t insertObjectEntry(object_t object, string key, obj_t_value_t value) {
-    object.key = realloc(object.key, sizeof(string) * (object.count + 1));
-    object.value = realloc(object.value, sizeof(obj_t_value_t) * (object.count + 1));
-    if(object.key == NULL || object.value == NULL) {
+    string *key_ = realloc(object.key, sizeof(string) * (object.count + 1));
+    obj_t_value_t *value_ = realloc(object.value, sizeof(obj_t_value_t) * (object.count + 1));
+    if(key_ == NULL || value_ == NULL) {
         fprintf(stderr, "failed to allocate memory in insertObjectEntry\n");
         exit(EXIT_FAILURE);
     } 
+    object.key = key_;
+    object.value = value_;
     object.key[object.count] = key; // key is just absorbed here and owned here from now on
     // this should be sourced from the string allocator backend once it is implemented
     object.value[object.count] = value;
@@ -37,7 +39,7 @@ object_t insertObjectEntry(object_t object, string key, obj_t_value_t value) {
 }
 
 object_t insertSubobjectEntry(object_t object, string key, object_t value) {
-    dbg("there are currently %ld entries in the object\n", object.count);
+    dbg("there are currently %zu entries in the object\n", object.count);
     string *key_ = realloc(object.key, sizeof(string) * (object.count + 1));
     obj_t_value_t *value_ = realloc(object.value, sizeof(obj_t_value_t) * (object.count + 1));
     if(key_ == NULL || value_ == NULL) {
@@ -98,7 +100,7 @@ object_t insertStringEntry(object_t object, string key, string value) {
     } 
     object.key = key_;
     object.value = value_;
-    dbg("the object entry count is %ld\n", object.count);
+    dbg("the object entry count is %zu\n", object.count);
     dbg("%p\n", object.key);
     object.key[object.count] = key; // key is just absorbed here and owned here from now on
     // this should be sourced from the string allocator backend once it is implemented
@@ -201,7 +203,7 @@ string arrayToJson(array_t array) {
 
 void consumeWhitespace(string *json, size_t *pos) {
     while (*pos < stringlen(*json) && 
-          (json->at[*pos] == ' ' || json->at[*pos] == '\n' || json->at[*pos] == '\t')) {
+          (json->at[*pos] == ' ' || json->at[*pos] == '\n' || json->at[*pos] == '\r' || json->at[*pos] == '\t')) {
         (*pos)++;
     }
 }
@@ -238,45 +240,56 @@ bool parseValue(string json, size_t *pos, obj_t_value_t *result) {
 
 bool parseNumber(string json, size_t *pos, obj_t_value_t *result) {
 	bool sign = false;
-	bool success = false;
-	// x.y
 	uint64_t x = 0;
-	double y = 0;
+	size_t len = stringlen(json);
 
 	consumeWhitespace(&json, pos);
+	size_t start = *pos;
 
-	if(json.at[*pos] == '-') {
+	if(*pos < len && json.at[*pos] == '-') {
 		sign = true;
 		(*pos)++;
 	}
 
-	if(!isdigit(json.at[*pos])) {
+	if(*pos >= len || !isdigit((unsigned char)json.at[*pos])) {
+		*pos = start;
 		return false;
 	}
 		
-	while(json.at[*pos] && isdigit(json.at[*pos])) {
-		x *= 10;
-		x += json.at[*pos] - '0';
+	while(*pos < len && isdigit((unsigned char)json.at[*pos])) {
+		x = x * 10 + (uint64_t)(json.at[*pos] - '0');
 		(*pos)++;
 	}
 	
-	if(json.at[*pos] == '.') {
+	bool is_float = false;
+	if(*pos < len && json.at[*pos] == '.') {
+		is_float = true;
 		(*pos)++;
-		if(!isdigit(json.at[*pos])) {
+		if(*pos >= len || !isdigit((unsigned char)json.at[*pos])) {
+			*pos = start;
 			return false;
 		}
-		size_t frac_digits = 0;
-		while(json.at[*pos] && isdigit(json.at[*pos])) {
-			y = y * 10 + (json.at[*pos] - '0');
-			frac_digits++;
-    		(*pos)++;
+		while(*pos < len && isdigit((unsigned char)json.at[*pos])) {
+			(*pos)++;
 		}
-		for(size_t i = 0; i < frac_digits; i++) {
-			y /= 10;
+	}
+	if(*pos < len && (json.at[*pos] == 'e' || json.at[*pos] == 'E')) {
+		is_float = true;
+		(*pos)++;
+		if(*pos < len && (json.at[*pos] == '+' || json.at[*pos] == '-')) {
+			(*pos)++;
 		}
-  		y = x + y;
-		y = sign ? -y : y;
-
+		if(*pos >= len || !isdigit((unsigned char)json.at[*pos])) {
+			*pos = start;
+			return false;
+		}
+		while(*pos < len && isdigit((unsigned char)json.at[*pos])) {
+			(*pos)++;
+		}
+	}
+	if(is_float) {
+		char *end_ptr = NULL;
+		double y = strtod(&json.at[start], &end_ptr);
 		*result = (obj_t_value_t) {
 			.discriminant = obj_t_number,
 			.num = (number_t) {
@@ -284,29 +297,20 @@ bool parseNumber(string json, size_t *pos, obj_t_value_t *result) {
 				.as_double = y,
 			},
 		};
-		success = true;
-		return success;
-  		
-	} else {
-
-		if(sign) {
-			x = -x;
-		}
-
-		*result = (obj_t_value_t) {
-			.discriminant = obj_t_number,
-			.num = sign ? (number_t) {
-					.number_discriminant = number_t_uint64_t,
-					.as_uint64_t = x,
-				} : (number_t) {
-					.number_discriminant = number_t_int64_t,
-					.as_int64_t = x,
-				}
-		};
-		success = true;
 		return true;
 	}
-	return success;
+
+	*result = (obj_t_value_t) {
+		.discriminant = obj_t_number,
+		.num = sign ? (number_t) {
+				.number_discriminant = number_t_int64_t,
+				.as_int64_t = (int64_t)(0ULL - x),
+			} : (number_t) {
+				.number_discriminant = number_t_uint64_t,
+				.as_uint64_t = x,
+			}
+	};
+	return true;
 }
 
 bool parseString(string json, size_t *pos, obj_t_value_t *result) {
@@ -342,8 +346,15 @@ bool parseString(string json, size_t *pos, obj_t_value_t *result) {
 	}
 }
 
+static bool isJsonIdentChar(char ch) {
+	return isalnum((unsigned char)ch) || ch == '_';
+}
+
 bool parsePrimitive(string json, size_t *pos, obj_t_value_t *result) {
-	if(streql(&json.at[*pos], "true")) {
+	consumeWhitespace(&json, pos);
+	size_t len = stringlen(json);
+	if(*pos + 4 <= len && strncmp(&json.at[*pos], "true", 4) == 0
+		&& (*pos + 4 == len || !isJsonIdentChar(json.at[*pos + 4]))) {
 		*result = (obj_t_value_t) {
 			.discriminant = obj_t_true,
 		};
@@ -351,7 +362,8 @@ bool parsePrimitive(string json, size_t *pos, obj_t_value_t *result) {
 		return true;
 	}
 	
-	if(streql(&json.at[*pos], "false")) {
+	if(*pos + 5 <= len && strncmp(&json.at[*pos], "false", 5) == 0
+		&& (*pos + 5 == len || !isJsonIdentChar(json.at[*pos + 5]))) {
 		*result = (obj_t_value_t) {
 			.discriminant = obj_t_false,
 		};
@@ -359,7 +371,8 @@ bool parsePrimitive(string json, size_t *pos, obj_t_value_t *result) {
 		return true;
 	}
 	
-	if(streql(&json.at[*pos], "null")) {
+	if(*pos + 4 <= len && strncmp(&json.at[*pos], "null", 4) == 0
+		&& (*pos + 4 == len || !isJsonIdentChar(json.at[*pos + 4]))) {
 		*result = (obj_t_value_t) {
 			.discriminant = obj_t_null,
 		};
@@ -378,7 +391,7 @@ bool parseObject(string json, size_t *pos, obj_t_value_t *result) {
 		return false;
 	}
 	
-	// iterate over entires
+	object_t obj = createEmptyObject();
 
 	while(true) {
 		consumeWhitespace(&json, pos);
@@ -398,13 +411,14 @@ bool parseObject(string json, size_t *pos, obj_t_value_t *result) {
 		if(json.at[*pos] == ':') {
 			(*pos)++;
 		} else {
+			destroyString(key);
 			goto syntax_error;
 		}
 
 		consumeWhitespace(&json, pos);
 
 		if(parseValue(json, pos, &val)) {
-			result->obj = insertObjectEntry(result->obj, key, val);
+			obj = insertObjectEntry(obj, key, val);
 		} else {
 			destroyString(key);
 			goto syntax_error;
@@ -422,11 +436,12 @@ bool parseObject(string json, size_t *pos, obj_t_value_t *result) {
 		}
 	}
 	syntax_error:
-		destroyObject(result->obj);
+		destroyObject(obj);
 		*pos = starting_pos;
 		return false;
 	success:
 		(*pos)++;
+		result->obj = obj;
 		result->discriminant = obj_t_obj;
 		return true;
 }
@@ -557,14 +572,15 @@ string numberToString(number_t number) {
             }
             stringReverse(ret);
         break;
-        case number_t_int64_t:
+        case number_t_int64_t: {
+            uint64_t mag = (uint64_t)number.as_int64_t;
             if(number.as_int64_t < 0) {
-                number.as_int64_t = -number.as_int64_t;
+                mag = 0ULL - mag;
                 needs_sign = true;
             }
-            while(number.as_int64_t > 0) {
-                digit[0] = '0' + number.as_int64_t % 10;
-                number.as_int64_t /= 10;
+            while(mag > 0) {
+                digit[0] = '0' + (char)(mag % 10);
+                mag /= 10;
                 ret = stringAppend(ret, digit);
             }
             if(stringlen(ret) == 0) {
@@ -575,7 +591,7 @@ string numberToString(number_t number) {
                 needs_sign = false;
             }
             stringReverse(ret);
-        break;
+        } break;
         case number_t_float:
             if(number.as_float < 0) {
                 number.as_float = -number.as_float;

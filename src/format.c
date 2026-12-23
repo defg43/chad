@@ -339,58 +339,66 @@ char *replaceSubstrings(char *input_string, dictionary_t dictionary) {
     }
 
     size_t input_len = strlen(input_string);
-    size_t output_len = input_len;
-    size_t replacements_count = 0;
-
-    for (size_t i = 0; i < dictionary.entry_count; i++) {
-        if (!dictionary.key[i] || !dictionary.value[i]) continue;
-
-        const char *pos = input_string;
-        const char *key = dictionary.key[i];
-        const size_t key_len = strlen(key);
-        const size_t val_len = strlen(dictionary.value[i]);
-
-        while ((pos = strstr(pos, key)) != NULL) {
-            output_len += val_len - key_len;
-            replacements_count++;
-            pos += key_len;
-        }
-    }
-
-    if (replacements_count == 0) {
-        return input_string;
-    }
-
-    char *output = malloc(output_len + 2);
+    size_t cap = input_len + 16;
+    char *output = malloc(cap);
     if (!output) {
         return NULL;
     }
 
-    char *out_ptr = output;
+    size_t out_len = 0;
+    size_t replacements_count = 0;
     const char *in_ptr = input_string;
 
     while (*in_ptr) {
         bool replaced = false;
-        
-        for (size_t i = 0; i < dictionary.entry_count; i++) {
-            if (!dictionary.key[i]) continue;
 
-            const size_t key_len = strlen(dictionary.key[i]);
-            if (strncmp(in_ptr, dictionary.key[i], key_len) == 0) {
-                const size_t val_len = strlen(dictionary.value[i]);
-                memcpy(out_ptr, dictionary.value[i], val_len);
-                out_ptr += val_len;
+        for (size_t i = 0; i < dictionary.entry_count; i++) {
+            const char *key = dictionary.key[i];
+            const char *val = dictionary.value[i];
+            if (!key || key[0] == '\0' || !val) continue;
+
+            const size_t key_len = strlen(key);
+            if (strncmp(in_ptr, key, key_len) == 0) {
+                const size_t val_len = strlen(val);
+                if (out_len + val_len + 1 > cap) {
+                    while (out_len + val_len + 1 > cap) {
+                        cap *= 2;
+                    }
+                    char *grown = realloc(output, cap);
+                    if (!grown) {
+                        free(output);
+                        return NULL;
+                    }
+                    output = grown;
+                }
+                memcpy(output + out_len, val, val_len);
+                out_len += val_len;
                 in_ptr += key_len;
+                replacements_count++;
                 replaced = true;
                 break;
             }
         }
 
         if (!replaced) {
-            *out_ptr++ = *in_ptr++;
+            if (out_len + 2 > cap) {
+                cap *= 2;
+                char *grown = realloc(output, cap);
+                if (!grown) {
+                    free(output);
+                    return NULL;
+                }
+                output = grown;
+            }
+            output[out_len++] = *in_ptr++;
         }
     }
-    *out_ptr = '\0';
+
+    if (replacements_count == 0) {
+        free(output);
+        return input_string;
+    }
+    output[out_len] = '\0';
     return output;
 }
 

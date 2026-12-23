@@ -148,7 +148,7 @@ bool parseWhitespace(iterstring_t *rule) {
 	}
 	bool at_least_one_space_found = false;
 	
-	while(isspace(rule->str.at[rule->index])) {
+	while(isspace((unsigned char)rule->str.at[rule->index])) {
 		at_least_one_space_found = true;
 	    rule->index++;
 	}
@@ -191,8 +191,14 @@ static void destroyRule(rule_t *rule);
 static void destroyRuleNode(rule_node_t *node);
 static void destroyRuleBody(rule_node_seq_t body);
 
+static bool bodyHasStorageKey(rule_node_seq_t body);
+
 static bool ruleHasStorageKey(rule_t *rule) {
-	return rule->storage_key.valid;
+	if(rule->storage_key.valid) {
+		return true;
+	}
+	return rule->literal_or_rule == is_inline && rule->type_mod == modifier_none
+		&& bodyHasStorageKey(rule->inl.element);
 }
 
 static bool ruleNodeHasStorageKey(rule_node_t *node) {
@@ -568,8 +574,7 @@ option(grammar_t) compileGrammar(size_t count, typeof(string) (*rules)[count]) {
         if(!entry.valid) {
             fprintf(stderr, "Failed to compile grammar entry %zu: '%s'\n", 
                     i, (*rules)[i].at);
-            destroy_dynarray(gram.entry);
-            destroy_dynarray(gram.symbol_frames);
+            destroyGrammar(&gram);
             return (option(grammar_t)) none;
         }
         dynarray_append(gram.entry, entry.value);
@@ -624,17 +629,154 @@ static bool linkRuleNode(rule_node_t *node, grammar_t *gram) {
     }
 }
 
+static inline void metaSetByte(rule_meta_t *meta, uint8_t byte) {
+    meta->first_bytes[byte >> 6] |= 1ULL << (byte & 63);
+}
+
+static inline void metaOrFirst(rule_meta_t *dst, const rule_meta_t *src) {
+    for(size_t i = 0; i < 4; i++) {
+        dst->first_bytes[i] |= src->first_bytes[i];
+    }
+}
+
+static inline bool metaEquals(const rule_meta_t *a, const rule_meta_t *b) {
+    return a->nullable == b->nullable && a->captures_symbols == b->captures_symbols
+        && a->first_bytes[0] == b->first_bytes[0] && a->first_bytes[1] == b->first_bytes[1]
+        && a->first_bytes[2] == b->first_bytes[2] && a->first_bytes[3] == b->first_bytes[3];
+}
+
+static inline bool canStartAt(const rule_meta_t *meta, uint8_t byte) {
+    return meta->nullable || ((meta->first_bytes[byte >> 6] >> (byte & 63)) & 1ULL) != 0;
+}
+
+static rule_meta_t computeBodyMeta(rule_node_seq_t *body);
+
+static rule_meta_t computeRuleMeta(rule_t *rule) {
+    rule_meta_t base = { 0 };
+    if(rule->literal_or_rule == is_literal) {
+        if(stringlen(rule->literal) == 0) {
+            base.nullable = true;
+        } else {
+            metaSetByte(&base, (uint8_t)rule->literal.at[0]);
+        }
+    } else if(rule->literal_or_rule == is_position) {
+        base.nullable = true;
+    } else if(rule->literal_or_rule == is_table_lookup) {
+        for(uint8_t c = 'a'; c <= 'z'; c++) { metaSetByte(&base, c); }
+        for(uint8_t c = 'A'; c <= 'Z'; c++) { metaSetByte(&base, c); }
+        metaSetByte(&base, (uint8_t)'_');
+    } else if(rule->literal_or_rule == is_rule) {
+        if(rule->ge) {
+            base = rule->ge->meta;
+        }
+    } else if(rule->literal_or_rule == is_inline) {
+        rule->inl.meta = computeBodyMeta(&rule->inl.element);
+        base = rule->inl.meta;
+    }
+
+    rule_meta_t out = { 0 };
+    if(rule->negated) {
+        out.nullable = true;
+        out.captures_symbols = base.captures_symbols;
+    } else {
+        out = base;
+        if(rule->type_mod & modifier_optional) {
+            out.nullable = true;
+        }
+        if(rule->store_table.valid) {
+            out.captures_symbols = true;
+        }
+    }
+    rule->meta = out;
+    return out;
+}
+
+static rule_meta_t computeSequenceMeta(rule_sequence_t *seq) {
+    rule_meta_t out = { .nullable = true };
+    for(size_t i = 0; i < seq->count; i++) {
+        rule_meta_t em = computeRuleMeta(&seq->at[i]);
+        out.captures_symbols = out.captures_symbols || em.captures_symbols;
+        if(out.nullable) {
+            metaOrFirst(&out, &em);
+            if(!em.nullable) {
+                out.nullable = false;
+            }
+        }
+    }
+    return out;
+}
+
+static rule_meta_t computeNodeMeta(rule_node_t *node) {
+    if(node->alternative_or_regular == is_regular) {
+        node->meta = computeRuleMeta(&node->rule);
+        return node->meta;
+    }
+    if(node->alt_meta.count != node->alternative.count) {
+        destroy_dynarray(node->alt_meta);
+        node->alt_meta = create_dynarray(rule_meta_t);
+        for(size_t i = 0; i < node->alternative.count; i++) {
+            rule_meta_t zero_meta = { 0 };
+            dynarray_append(node->alt_meta, zero_meta);
+        }
+    }
+    rule_meta_t out = { 0 };
+    for(size_t i = 0; i < node->alternative.count; i++) {
+        rule_meta_t am = computeSequenceMeta(&node->alternative.at[i]);
+        node->alt_meta.at[i] = am;
+        metaOrFirst(&out, &am);
+        out.nullable = out.nullable || am.nullable;
+        out.captures_symbols = out.captures_symbols || am.captures_symbols;
+    }
+    node->meta = out;
+    return out;
+}
+
+static rule_meta_t computeBodyMeta(rule_node_seq_t *body) {
+    rule_meta_t out = { .nullable = true };
+    for(size_t i = 0; i < body->count; i++) {
+        rule_meta_t nm = computeNodeMeta(&body->at[i]);
+        out.captures_symbols = out.captures_symbols || nm.captures_symbols;
+        if(out.nullable) {
+            metaOrFirst(&out, &nm);
+            if(!nm.nullable) {
+                out.nullable = false;
+            }
+        }
+    }
+    return out;
+}
+
 bool linkGrammar(grammar_t *gram) {
     if(!gram) return false;
     
     for(size_t i = 0; i < gram->entry.count; i++) {
         grammar_entry_t *entry = &gram->entry.at[i];
+        entry->meta = (rule_meta_t) { 0 };
         
         for(size_t j = 0; j < entry->element.count; j++) {
             if(!linkRuleNode(&entry->element.at[j], gram)) {
                 return false;
             }
         }
+    }
+
+    // Kleene fixpoint for first_bytes, nullable, and captures_symbols (ADR-0006)
+    bool changed = true;
+    while(changed) {
+        changed = false;
+        for(size_t i = 0; i < gram->entry.count; i++) {
+            grammar_entry_t *entry = &gram->entry.at[i];
+            rule_meta_t prev = entry->meta;
+            rule_meta_t next = computeBodyMeta(&entry->element);
+            if(!metaEquals(&prev, &next)) {
+                entry->meta = next;
+                changed = true;
+            }
+        }
+    }
+    // final pass ensures every child node/alt_meta sees the converged entry->meta
+    for(size_t i = 0; i < gram->entry.count; i++) {
+        computeBodyMeta(&gram->entry.at[i].element);
     }
     
     return true;
@@ -670,6 +812,7 @@ static void destroyRuleNode(rule_node_t *node) {
             destroy_dynarray(seq);
         }
         destroy_dynarray(node->alternative);
+        destroy_dynarray(node->alt_meta);
     } else {
         destroyRule(&node->rule);
     }
@@ -971,24 +1114,35 @@ static bool lookupSymbol(grammar_t *gram, iterstring_t *is, string table, const 
 
 static option(obj_t_value_t) executeRuleBodyWithModifiers(iterstring_t *is, type_modifier_t mod,
                                                            rule_type_t rule_type, rule_node_seq_t *body,
-                                                           grammar_t *gram) {
+                                                           const rule_meta_t *body_meta, grammar_t *gram) {
+    bool use_fast = gram->trace == NULL && body_meta != NULL;
+    bool use_frame = gram->trace != NULL || body_meta == NULL || body_meta->captures_symbols;
+
     if(mod & modifier_array) {
+        if(use_fast && !body_meta->nullable && !canStartAt(body_meta, (uint8_t)is->str.at[is->index])) {
+            if(mod & modifier_optional) {
+                obj_t_value_t ret = {
+                    .discriminant = obj_t_array,
+                    .arr = createEmptyArray()
+                };
+                return (option(obj_t_value_t)) some(ret);
+            }
+            return (option(obj_t_value_t)) none;
+        }
         array_t arr = createEmptyArray();
 
         size_t first_save_pos = is->index;
-        pushSymbolFrame(gram, is);
+        if(use_frame) {
+            pushSymbolFrame(gram, is);
+        }
         option(obj_t_value_t) first = executeBody(is, rule_type, body, gram);
         if(!first.valid) {
-            // Restore position: a failed attempt may have partially
-            // consumed input before failing (e.g. matched an operator
-            // token but then failed on its required operand), and that
-            // partial consumption must not leak out of a zero-or-more
-            // ([]?) repetition that ultimately matched zero times.
             trace(gram, is, "backtrack", ",\"from\":%zu,\"to\":%zu", is->index, first_save_pos);
             is->index = first_save_pos;
-            vanishSymbolFrame(gram, is);
+            if(use_frame) {
+                vanishSymbolFrame(gram, is);
+            }
             if(mod & modifier_optional) {
-                // []? : zero matches is fine, yield an empty array
                 obj_t_value_t ret = {
                     .discriminant = obj_t_array,
                     .arr = arr
@@ -998,23 +1152,38 @@ static option(obj_t_value_t) executeRuleBodyWithModifiers(iterstring_t *is, type
             destroyArray(arr);
             return (option(obj_t_value_t)) none;
         }
-        materializeSymbolFrame(gram, is);
+        if(use_frame) {
+            materializeSymbolFrame(gram, is);
+        }
 
         arr = insertIntoArray(arr, first.value);
+        if(is->index != first_save_pos) {
+            while(1) {
+                if(use_fast && !body_meta->nullable && !canStartAt(body_meta, (uint8_t)is->str.at[is->index])) {
+                    break;
+                }
+                size_t save_pos = is->index;
+                if(use_frame) {
+                    pushSymbolFrame(gram, is);
+                }
 
-        while(1) {
-            size_t save_pos = is->index;
-            pushSymbolFrame(gram, is);
-
-            option(obj_t_value_t) next = executeBody(is, rule_type, body, gram);
-            if(!next.valid) {
-                trace(gram, is, "backtrack", ",\"from\":%zu,\"to\":%zu", is->index, save_pos);
-                is->index = save_pos;
-                vanishSymbolFrame(gram, is);
-                break;
+                option(obj_t_value_t) next = executeBody(is, rule_type, body, gram);
+                if(!next.valid) {
+                    trace(gram, is, "backtrack", ",\"from\":%zu,\"to\":%zu", is->index, save_pos);
+                    is->index = save_pos;
+                    if(use_frame) {
+                        vanishSymbolFrame(gram, is);
+                    }
+                    break;
+                }
+                if(use_frame) {
+                    materializeSymbolFrame(gram, is);
+                }
+                arr = insertIntoArray(arr, next.value);
+                if(is->index == save_pos) {
+                    break;
+                }
             }
-            materializeSymbolFrame(gram, is);
-            arr = insertIntoArray(arr, next.value);
         }
 
         obj_t_value_t ret = {
@@ -1024,22 +1193,37 @@ static option(obj_t_value_t) executeRuleBodyWithModifiers(iterstring_t *is, type
         return (option(obj_t_value_t)) some(ret);
 
     } else if(mod & modifier_optional) {
-        size_t save_pos = is->index;
-        pushSymbolFrame(gram, is);
-        option(obj_t_value_t) opt = executeBody(is, rule_type, body, gram);
-        if(!opt.valid) {
-            trace(gram, is, "backtrack", ",\"from\":%zu,\"to\":%zu", is->index, save_pos);
-            is->index = save_pos;
-            vanishSymbolFrame(gram, is);
+        if(use_fast && !body_meta->nullable && !canStartAt(body_meta, (uint8_t)is->str.at[is->index])) {
             obj_t_value_t ret = {
                 .discriminant = obj_t_null
             };
             return (option(obj_t_value_t)) some(ret);
         }
-        materializeSymbolFrame(gram, is);
+        size_t save_pos = is->index;
+        if(use_frame) {
+            pushSymbolFrame(gram, is);
+        }
+        option(obj_t_value_t) opt = executeBody(is, rule_type, body, gram);
+        if(!opt.valid) {
+            trace(gram, is, "backtrack", ",\"from\":%zu,\"to\":%zu", is->index, save_pos);
+            is->index = save_pos;
+            if(use_frame) {
+                vanishSymbolFrame(gram, is);
+            }
+            obj_t_value_t ret = {
+                .discriminant = obj_t_null
+            };
+            return (option(obj_t_value_t)) some(ret);
+        }
+        if(use_frame) {
+            materializeSymbolFrame(gram, is);
+        }
         return opt;
 
     } else {
+        if(use_fast && !canStartAt(body_meta, (uint8_t)is->str.at[is->index])) {
+            return (option(obj_t_value_t)) none;
+        }
         return executeBody(is, rule_type, body, gram);
     }
 }
@@ -1067,7 +1251,7 @@ static option(obj_t_value_t) executeRuleInner(iterstring_t *is, rule_t *rule, gr
         [[maybe_unused]] size_t start = is->index;
         traceEnterRule(gram, rule->rule_name);
         trace(gram, is, "enter", "%s", "");
-        option(obj_t_value_t) result = executeRuleBodyWithModifiers(is, rule->type_mod, rule->ge->rule_type, &rule->ge->element, gram);
+        option(obj_t_value_t) result = executeRuleBodyWithModifiers(is, rule->type_mod, rule->ge->rule_type, &rule->ge->element, &rule->ge->meta, gram);
         trace(gram, is, result.valid ? "match" : "fail", ",\"start\":%zu", start);
         traceLeaveRule(gram);
         return result;
@@ -1097,7 +1281,7 @@ static option(obj_t_value_t) executeRuleInner(iterstring_t *is, rule_t *rule, gr
         };
         return (option(obj_t_value_t)) some(ret);
     } else {
-        return executeRuleBodyWithModifiers(is, rule->type_mod, rule->inl.rule_type, &rule->inl.element, gram);
+        return executeRuleBodyWithModifiers(is, rule->type_mod, rule->inl.rule_type, &rule->inl.element, &rule->inl.meta, gram);
     }
 }
 
@@ -1128,9 +1312,14 @@ static option(obj_t_value_t) executeRule(iterstring_t *is, rule_t *rule, grammar
         // try the element only to see whether it would match: the position
         // is put back and whatever it stored is thrown away
         size_t save_pos = is->index;
-        pushSymbolFrame(gram, is);
+        bool use_frame = gram->trace != NULL || rule->meta.captures_symbols;
+        if(use_frame) {
+            pushSymbolFrame(gram, is);
+        }
         option(obj_t_value_t) attempt = executeRuleInner(is, rule, gram);
-        vanishSymbolFrame(gram, is);
+        if(use_frame) {
+            vanishSymbolFrame(gram, is);
+        }
         is->index = save_pos;
         if(attempt.valid) {
             destroyValue(attempt.value);
@@ -1185,6 +1374,13 @@ static bool executeElementInto(iterstring_t *is, rule_t *rule, grammar_t *gram,
     } else if(rule->storage_key.valid) {
         string key_copy = stringFromString(rule->storage_key.value);
         *obj_acc = insertObjectEntry(*obj_acc, key_copy, val.value);
+    } else if(rule->literal_or_rule == is_inline && rule->type_mod == modifier_none && val.value.discriminant == obj_t_obj) {
+        // unkeyed inline group `(a:r1 | b:r2)`: move collected keys straight into the enclosing object
+        for(size_t k = 0; k < val.value.obj.count; k++) {
+            *obj_acc = insertObjectEntry(*obj_acc, val.value.obj.key[k], val.value.obj.value[k]);
+        }
+        free(val.value.obj.key);
+        free(val.value.obj.value);
     } else {
         // an element without a storage key is executed, its output is discarded
         destroyValue(val.value);
@@ -1212,9 +1408,20 @@ static bool executeNodeInto(iterstring_t *is, rule_node_t *node, grammar_t *gram
         return executeElementInto(is, &node->rule, gram, rule_type, str_acc, obj_acc);
     }
 
+    if(gram->trace == NULL && !canStartAt(&node->meta, (uint8_t)is->str.at[is->index])) {
+        return false;
+    }
+
     for(size_t i = 0; i < node->alternative.count; i++) {
+        bool has_meta = i < node->alt_meta.count;
+        if(gram->trace == NULL && has_meta && !canStartAt(&node->alt_meta.at[i], (uint8_t)is->str.at[is->index])) {
+            continue;
+        }
         size_t save_pos = is->index;
-        pushSymbolFrame(gram, is);
+        bool use_frame = gram->trace != NULL || !has_meta || node->alt_meta.at[i].captures_symbols;
+        if(use_frame) {
+            pushSymbolFrame(gram, is);
+        }
         rule_sequence_t *seq = &node->alternative.at[i];
 
         // only the accumulator this kind of rule fills is made: this runs for every
@@ -1228,7 +1435,9 @@ static bool executeNodeInto(iterstring_t *is, rule_node_t *node, grammar_t *gram
         }
 
         if(executeSequenceInto(is, seq, gram, rule_type, &local_str, &local_obj)) {
-            materializeSymbolFrame(gram, is);
+            if(use_frame) {
+                materializeSymbolFrame(gram, is);
+            }
             if(collects_text) {
                 if(local_str.data) {
                     *str_acc = stringAppendString(*str_acc, local_str);
@@ -1245,7 +1454,9 @@ static bool executeNodeInto(iterstring_t *is, rule_node_t *node, grammar_t *gram
             return true;
         }
 
-        vanishSymbolFrame(gram, is);
+        if(use_frame) {
+            vanishSymbolFrame(gram, is);
+        }
         if(collects_text) {
             if(local_str.data) {
                 destroyString(local_str);
@@ -1351,11 +1562,12 @@ object_t parseIntoObject(object_t obj, string input, grammar_t *gram, string sta
     }
     
     if(result.value.discriminant == obj_t_obj) {
+        // move-transfer root entries directly instead of deep-copy + recursive destroy
         for(size_t i = 0; i < result.value.obj.count; i++) {
-        	obj = insertObjectEntry(obj, string(result.value.obj.key[i]), 
-            	obj_t_value_t_copy(result.value.obj.value[i]));
+        	obj = insertObjectEntry(obj, result.value.obj.key[i], result.value.obj.value[i]);
         }
-        destroyObject(result.value.obj);
+        free(result.value.obj.key);
+        free(result.value.obj.value);
     } else {
         // For non-object results, just use the value directly without copying
         // (the strings are already properly managed by the parser)

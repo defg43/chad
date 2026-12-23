@@ -140,7 +140,7 @@ size_t strlen_probe(char *str);
 			else if(str[index] == '\e') { INTERNAL_PRINT(CONT_PREFIX "\\e"); }		\
 			else if(str[index] == '\\') { INTERNAL_PRINT(CONT_PREFIX "\\"); }		\
 			else if(str[index] == '\0') { INTERNAL_PRINT(CONT_PREFIX "\\0"); }		\
-			else if(str[index] >= 128) { INTERNAL_PRINT(CONT_PREFIX "??"); } 		\
+			else if((unsigned char)str[index] >= 128) { INTERNAL_PRINT(CONT_PREFIX "??"); } 		\
 			else { INTERNAL_PRINT(CONT_PREFIX "%c", str[index]); }					\
 			if(_compareWithAnyofArray(index, idx)) {								\
 				INTERNAL_PRINT(CONT_PREFIX "\e[0m");								\

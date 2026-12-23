@@ -79,6 +79,12 @@ typedef	enum {
 	modifier_both	  = 0b11,
 } type_modifier_t;
 
+typedef struct {
+	uint64_t first_bytes[4];	// 256-bit byte lookahead set
+	bool nullable;				// true if the construct can match while consuming 0 bytes
+	bool captures_symbols;		// true if its transitive closure contains any `rule>table` store
+} rule_meta_t;
+
 typedef struct grammar_entry grammar_entry_t;
 typedef struct rule_node rule_node_t;
 typedef dynarray(rule_node_t) rule_node_seq_t;
@@ -90,6 +96,7 @@ typedef dynarray(rule_node_t) rule_node_seq_t;
 typedef struct {
 	rule_type_t rule_type;
 	rule_node_seq_t element;
+	rule_meta_t meta;
 } inline_rule_t;
 
 // Phase 6 detour: transactional scoped symbol tables, used by the new
@@ -137,7 +144,8 @@ typedef struct {
 		string literal;
 		inline_rule_t inl;
 		string table_lookup_name; // valid when literal_or_rule == is_table_lookup
-	};	
+	};
+	rule_meta_t meta;
 } rule_t;
 
 // one "a b c" run of rule_t, used as a single alternative branch when `|`
@@ -153,12 +161,15 @@ struct rule_node {
 		dynarray(rule_sequence_t) alternative; // list of alternative sequences
 		rule_t rule;
 	};
+	dynarray(rule_meta_t) alt_meta;
+	rule_meta_t meta;
 };
 
 struct grammar_entry {
 	string name;
 	rule_type_t rule_type;
 	rule_node_seq_t element;
+	rule_meta_t meta;
 };
 
 // how the last parseIntoObject() call went

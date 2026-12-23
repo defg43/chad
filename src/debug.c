@@ -65,13 +65,13 @@ const char *escape_sequence[256] = {
 
 size_t strlen_probe(char *str) {
 	size_t usuable_memory = malloc_usable_size(str);
-	INTERNAL_PRINT(STD_PREFIX "the usuable size is %ld\n", usuable_memory);
+	INTERNAL_PRINT(STD_PREFIX "the usuable size is %zu\n", usuable_memory);
 	size_t iter = 0;
 	while(str[iter]) {
 		if(str[iter] == '\n') {
-			INTERNAL_PRINT(CONT_PREFIX "strlen_probe: charcter \\n, index: %ld\n", iter);
+			INTERNAL_PRINT(CONT_PREFIX "strlen_probe: charcter \\n, index: %zu\n", iter);
 		} else {
-			INTERNAL_PRINT(CONT_PREFIX "strlen_probe: charcter %c (%u), index: %ld\n", str[iter], (unsigned char)str[iter], iter);
+			INTERNAL_PRINT(CONT_PREFIX "strlen_probe: charcter %c (%u), index: %zu\n", str[iter], (unsigned char)str[iter], iter);
 		}
 		iter++;
 	}
@@ -86,8 +86,8 @@ void dbgmem(void *ptr) {
 
     size_t length = malloc_usable_size(ptr);
     unsigned char *p = (unsigned char *)ptr;
-	INTERNAL_PRINT(STD_PREFIX "%p points to a usable region of size %ld \n[%p - %p]\n", 
-		ptr, length, ptr, ptr + length - 1);
+	INTERNAL_PRINT(STD_PREFIX "%p points to a usable region of size %zu \n[%p - %p]\n", 
+		ptr, length, ptr, length > 0 ? (void *)(p + length - 1) : ptr);
 
     INTERNAL_PRINT(CONT_PREFIX "---------------------------------------------------------------\n");
 

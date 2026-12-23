@@ -70,29 +70,28 @@
 })
 
 #define dynarray_remove(array, position)	({				\
-	bool return_value = false;								\
-	if(position >= array.count) {							\
-		return_value = false;								\
+	bool _hidden_return_value = false;						\
+	if((position) >= (array).count) {						\
+		_hidden_return_value = false;						\
 	} else {												\
-		memmove(array.at + position,						\
-			array.at + position + 1,						\
-			(array.count - position - 1) 					\
-			* sizeof(*array.at));							\
+		memmove((array).at + (position),					\
+			(array).at + (position) + 1,					\
+			((array).count - (position) - 1) 				\
+			* sizeof(*(array).at));							\
 															\
-		array.count--;										\
-		if(array.count * 2 < array.capacity) {				\
-			void *resize_result = CSTL_realloc(array.at, 	\
-				(sizeof(array.at[0]) * array.capacity) / 2);\
-			if(resize_result == NULL) {						\
-				return_value = false;						\
-			} else {										\
-				return_value = true;						\
-				array.at = resize_result;					\
-				array.capacity /= 2;						\
+		(array).count--;									\
+		_hidden_return_value = true;						\
+		if((array).capacity > 4 &&							\
+			(array).count * 2 < (array).capacity) {			\
+			void *_hidden_resize = CSTL_realloc((array).at, \
+				(sizeof((array).at[0]) * (array).capacity) / 2);\
+			if(_hidden_resize != NULL) {					\
+				(array).at = _hidden_resize;				\
+				(array).capacity /= 2;						\
 			}												\
 		}													\
 	}														\
-	return_value;											\
+	_hidden_return_value;									\
 })
 
 #define destroy_dynarray(array) ({							\
@@ -260,23 +259,23 @@
 
 #define stack_pop(stack) ({                                 \
     struct {                                                \
-    	typeof(stack.at[0]) value;                          \
+    	typeof((stack).at[0]) value;                        \
     	bool valid;                                         \
-    } return_value = { .valid = stack.count > 0 };          \
-    if (return_value.valid) {                               \
-        stack.count--;                                      \
-        return_value.value = stack.at[stack.count];         \
-        if (stack.capacity > 4 &&                           \
-        	stack.count * 4 < stack.capacity) {             \
-            void *resize_result = CSTL_realloc(stack.at,    \
-                (sizeof(stack.at[0]) * stack.capacity) / 2);\
-            if (resize_result) {                            \
-                stack.at = resize_result;                   \
-                stack.capacity /= 2;                        \
+    } _hidden_ret = { .valid = (stack).count > 0 };         \
+    if (_hidden_ret.valid) {                                \
+        (stack).count--;                                    \
+        _hidden_ret.value = (stack).at[(stack).count];      \
+        if ((stack).capacity > 4 &&                         \
+        	(stack).count * 4 < (stack).capacity) {         \
+            void *_hidden_resize = CSTL_realloc((stack).at, \
+                (sizeof((stack).at[0]) * (stack).capacity) / 2);\
+            if (_hidden_resize) {                           \
+                (stack).at = _hidden_resize;                \
+                (stack).capacity /= 2;                      \
             }                                               \
         }                                                   \
     }                                                       \
-    return_value;                                           \
+    _hidden_ret;                                            \
 })
 
 #define stack_top(stack) ({                                 \
@@ -299,6 +298,7 @@
 #define hashtable(T1, T2) struct hashtable_##T1##_##T2 { 	\
 	T1 *key;												\
 	T2 *value;												\
+	uint8_t *state;											\
 	size_t count;											\
 	size_t capacity;										\
 }
@@ -307,114 +307,128 @@
     (hashtable(T1, T2)) {                                	\
         .key = NULL,                                     	\
         .value = NULL,                                   	\
+        .state = NULL,                                   	\
         .count = 0,                                      	\
         .capacity = 0,                                   	\
     };                                                  	\
 })
 
 // this probably isnt the best hash function
-#define hash_function(key, cap) ((key) % (cap))
+#define hash_function(key, cap) ((size_t)(key) % (cap))
 
 #define hashtable_expand(ht) ({                            	\
-    size_t new_capacity = ((ht).capacity == 0) ?			\
+    size_t _hidden_new_cap = ((ht).capacity == 0) ?			\
     	4 : (ht).capacity * 2; 								\
-    size_t key_size = sizeof(*(ht).key);                   	\
-    size_t value_size = sizeof(*(ht).value);               	\
+    typeof((ht).key) _hidden_new_keys =						\
+    	CSTL_alloc(_hidden_new_cap * sizeof(*(ht).key));	\
+    typeof((ht).value) _hidden_new_vals = 					\
+    	CSTL_alloc(_hidden_new_cap * sizeof(*(ht).value));	\
+    uint8_t *_hidden_new_state = 							\
+    	calloc(_hidden_new_cap, sizeof(uint8_t)); 			\
                                                            	\
-    void *new_keys = CSTL_alloc(new_capacity * key_size);  	\
-    void *new_values = 										\
-    	CSTL_alloc(new_capacity * value_size);  			\
-    uint8_t *new_occupied = 								\
-    	CSTL_alloc(new_capacity * sizeof(uint8_t)); 		\
-                                                           	\
-    if (!new_keys || !new_values || !new_occupied) {       	\
+    if (!_hidden_new_keys || !_hidden_new_vals || !_hidden_new_state) {\
         fprintf(stderr, "Memory allocation failed\n");     	\
         exit(EXIT_FAILURE);                                	\
     }                                                      	\
                                                            	\
-    for (size_t i = 0; i < new_capacity; i++)              	\
-        new_occupied[i] = 0;                               	\
-                                                           	\
-    for (size_t i = 0; i < (ht).capacity; i++) {           	\
-        if ((ht).key[i] != 0) {                            	\
-            size_t new_index = 								\
-            	hash_function((ht).key[i], new_capacity); 	\
-            while (((typeof((ht).key))new_keys)[new_index]	\
-            	!= 0) { 									\
-                new_index = (new_index + 1) % new_capacity; \
+    for (size_t _hidden_i = 0; _hidden_i < (ht).capacity; _hidden_i++) {\
+        if ((ht).state && (ht).state[_hidden_i] == 1) {    	\
+            size_t _hidden_idx = 							\
+            	hash_function((ht).key[_hidden_i], _hidden_new_cap);\
+            while (_hidden_new_state[_hidden_idx] == 1) { 	\
+                _hidden_idx = (_hidden_idx + 1) % _hidden_new_cap;\
             }                                              	\
-            ((typeof((ht).key))new_keys)[new_index] =		\
-            	(ht).key[i]; 								\
-            ((typeof((ht).value))new_values)[new_index] = 	\
-            	(ht).value[i]; 								\
+            _hidden_new_keys[_hidden_idx] = (ht).key[_hidden_i];\
+            _hidden_new_vals[_hidden_idx] = (ht).value[_hidden_i];\
+            _hidden_new_state[_hidden_idx] = 1;				\
         }                                                  	\
     }                                                      	\
                                                            	\
     CSTL_dealloc((ht).key);                              	\
     CSTL_dealloc((ht).value);                             	\
+    CSTL_dealloc((ht).state);								\
                                                            	\
-    (ht).key = new_keys;                                   	\
-    (ht).value = new_values;                               	\
-    (ht).capacity = new_capacity;                         	\
+    (ht).key = _hidden_new_keys;                           	\
+    (ht).value = _hidden_new_vals;                         	\
+    (ht).state = _hidden_new_state;                        	\
+    (ht).capacity = _hidden_new_cap;                       	\
 })
 
 #define hashtable_insert(ht, key_, value_) ({              	\
     if ((ht).count * 2 >= (ht).capacity) {                	\
         hashtable_expand(ht);                             	\
     }                                                     	\
-                                                          	\
-    size_t index = hash_function(key_, (ht).capacity);     	\
-    while ((ht).key[index] != 0) {                        	\
-        if ((ht).key[index] == key_) break;                	\
-        index = (index + 1) % (ht).capacity;              	\
+    typeof(*(ht).key) _hidden_k = (key_);					\
+    size_t _hidden_idx = hash_function(_hidden_k, (ht).capacity);\
+    size_t _hidden_tomb = (ht).capacity;					\
+    while ((ht).state[_hidden_idx] != 0) {                	\
+        if ((ht).state[_hidden_idx] == 1 && (ht).key[_hidden_idx] == _hidden_k) {\
+            break;											\
+        }													\
+        if ((ht).state[_hidden_idx] == 2 && _hidden_tomb == (ht).capacity) {\
+            _hidden_tomb = _hidden_idx;						\
+        }													\
+        _hidden_idx = (_hidden_idx + 1) % (ht).capacity;   	\
     }                                                     	\
-                                                          	\
-    if ((ht).key[index] == 0) (ht).count++;               	\
-                                                          	\
-    (ht).key[index] = key_;                                	\
-    (ht).value[index] = value_;                            	\
+    if ((ht).state[_hidden_idx] != 1) {						\
+        if (_hidden_tomb != (ht).capacity) {				\
+            _hidden_idx = _hidden_tomb;						\
+        }													\
+        (ht).count++;										\
+        (ht).state[_hidden_idx] = 1;						\
+    }                                                     	\
+    (ht).key[_hidden_idx] = _hidden_k;                     	\
+    (ht).value[_hidden_idx] = (value_);                    	\
 })
 
 #define hashtable_find(ht, key_) ({                    		\
-    typeof((ht).value) result = NULL;                 		\
-    if ((ht).capacity) {                              		\
-        size_t index = hash_function(key_, (ht).capacity); 	\
-        while ((ht).key[index] != 0) {                		\
-            if ((ht).key[index] == key_) {             		\
-                result = &(ht).value[index];          		\
+    typeof((ht).value) _hidden_res = NULL;             		\
+    if ((ht).capacity && (ht).state) {                		\
+        typeof(*(ht).key) _hidden_k = (key_);				\
+        size_t _hidden_idx = hash_function(_hidden_k, (ht).capacity);\
+        size_t _hidden_steps = 0;							\
+        while ((ht).state[_hidden_idx] != 0 && _hidden_steps < (ht).capacity) {\
+            if ((ht).state[_hidden_idx] == 1 && (ht).key[_hidden_idx] == _hidden_k) {\
+                _hidden_res = &(ht).value[_hidden_idx];		\
                 break;                                		\
             }                                        		\
-            index = (index + 1) % (ht).capacity;      		\
+            _hidden_idx = (_hidden_idx + 1) % (ht).capacity;\
+            _hidden_steps++;								\
         }                                            		\
     }                                                		\
-    result;                                          		\
+    _hidden_res;                                     		\
 })
 
 #define hashtable_remove(ht, key_) ({                 		\
-    bool return_value = false;                       		\
-    if ((ht).capacity) {                             		\
-        size_t index = hash_function(key_, (ht).capacity); 	\
-        while ((ht).key[index] != 0) {               		\
-            if ((ht).key[index] == key_) {            		\
-                (ht).key[index] = 0;                 		\
+    bool _hidden_ret = false;                        		\
+    if ((ht).capacity && (ht).state) {               		\
+        typeof(*(ht).key) _hidden_k = (key_);				\
+        size_t _hidden_idx = hash_function(_hidden_k, (ht).capacity);\
+        size_t _hidden_steps = 0;							\
+        while ((ht).state[_hidden_idx] != 0 && _hidden_steps < (ht).capacity) {\
+            if ((ht).state[_hidden_idx] == 1 && (ht).key[_hidden_idx] == _hidden_k) {\
+                (ht).state[_hidden_idx] = 2;         		\
                 (ht).count--;                        		\
-                return_value = true;                 		\
+                _hidden_ret = true;                  		\
                 break;                               		\
             }                                       		\
-            index = (index + 1) % (ht).capacity;     		\
+            _hidden_idx = (_hidden_idx + 1) % (ht).capacity;\
+            _hidden_steps++;								\
         }                                           		\
     }                                               		\
-    return_value;                                   		\
+    _hidden_ret;                                    		\
 })
 
 #define destroy_hashtable(ht) ({                    		\
-    CSTL_dealloc((ht).key); free((ht).value);         		\
-    (ht).key = NULL; (ht).value = NULL;             		\
+    CSTL_dealloc((ht).key); CSTL_dealloc((ht).value);		\
+    CSTL_dealloc((ht).state);								\
+    (ht).key = NULL; (ht).value = NULL; (ht).state = NULL;	\
     (ht).count = 0; (ht).capacity = 0;             			\
 })
 
 #define hashset(T) struct hashset_##T {   					\
     T *data;                          						\
+    uint8_t *state;                   						\
     size_t count;                     						\
     size_t capacity;                  						\
 }
@@ -422,92 +436,112 @@
 #define create_hashset(T) ({								\
     (hashset(T)) {											\
         .data = NULL,                     					\
+        .state = NULL,                    					\
         .count = 0,                        					\
         .capacity = 0,                     					\
     };                                    					\
 })
 
-#define hashset_function(value, cap) ((value) % (cap))
+#define hashset_function(value, cap) ((size_t)(value) % (cap))
 
 #define hashset_expand(hs) ({ 	        					\
-    size_t new_capacity = ((hs).capacity == 0) ? 			\
+    size_t _hidden_new_cap = ((hs).capacity == 0) ? 		\
     	4 : (hs).capacity * 2; 								\
-    typeof(hs.data) new_data =								\
-    	malloc(new_capacity * sizeof(*(hs).data));			\
-    uint8_t *new_occupied = 								\
-    	malloc(new_capacity * sizeof(uint8_t)); 			\
-    if (!new_data || !new_occupied) {    					\
+    typeof((hs).data) _hidden_new_data =					\
+    	CSTL_alloc(_hidden_new_cap * sizeof(*(hs).data));	\
+    uint8_t *_hidden_new_state = 							\
+    	calloc(_hidden_new_cap, sizeof(uint8_t)); 			\
+    if (!_hidden_new_data || !_hidden_new_state) {    		\
         fprintf(stderr, "Memory allocation failed\n"); 		\
         exit(EXIT_FAILURE);              					\
     }                                    					\
-    for (size_t i = 0; i < new_capacity; i++) 				\
-    	new_occupied[i] = 0; 								\
-    for (size_t i = 0; i < (hs).capacity; i++) { 			\
-        if ((hs).data[i] != 0) {         					\
-            size_t new_index =								\
-            	hashset_function(							\
-            		(hs).data[i], new_capacity);			\
-            while (new_data[new_index] != 0) { 				\
-                new_index = (new_index + 1) % new_capacity; \
+    for (size_t _hidden_i = 0; _hidden_i < (hs).capacity; _hidden_i++) {\
+        if ((hs).state && (hs).state[_hidden_i] == 1) {     \
+            size_t _hidden_idx =							\
+            	hashset_function((hs).data[_hidden_i], _hidden_new_cap);\
+            while (_hidden_new_state[_hidden_idx] == 1) { 	\
+                _hidden_idx = (_hidden_idx + 1) % _hidden_new_cap;\
             }                            					\
-            new_data[new_index] = (hs).data[i]; 			\
+            _hidden_new_data[_hidden_idx] = (hs).data[_hidden_i];\
+            _hidden_new_state[_hidden_idx] = 1;				\
         }                                					\
     }                                    					\
     CSTL_dealloc((hs).data);              					\
-    (hs).data = new_data;                					\
-    (hs).capacity = new_capacity;        					\
+    CSTL_dealloc((hs).state);								\
+    (hs).data = _hidden_new_data;                			\
+    (hs).state = _hidden_new_state;							\
+    (hs).capacity = _hidden_new_cap;        				\
 })
 
 #define hashset_insert(hs, value) ({	  					\
     if ((hs).count * 2 >= (hs).capacity) { 					\
         hashset_expand(hs);		           					\
     }                                    					\
-    size_t index = hashset_function(value, (hs).capacity); 	\
-    while ((hs).data[index] != 0) {      					\
-        if ((hs).data[index] == value) break; 				\
-        index = (index + 1) % (hs).capacity; 				\
+    typeof(*(hs).data) _hidden_v = (value);					\
+    size_t _hidden_idx = hashset_function(_hidden_v, (hs).capacity);\
+    size_t _hidden_tomb = (hs).capacity;					\
+    while ((hs).state[_hidden_idx] != 0) {      			\
+        if ((hs).state[_hidden_idx] == 1 && (hs).data[_hidden_idx] == _hidden_v) {\
+            break;											\
+        }													\
+        if ((hs).state[_hidden_idx] == 2 && _hidden_tomb == (hs).capacity) {\
+            _hidden_tomb = _hidden_idx;						\
+        }													\
+        _hidden_idx = (_hidden_idx + 1) % (hs).capacity; 	\
     }                                    					\
-    if ((hs).data[index] == 0) (hs).count++; 				\
-    (hs).data[index] = value;            					\
+    if ((hs).state[_hidden_idx] != 1) {						\
+        if (_hidden_tomb != (hs).capacity) {				\
+            _hidden_idx = _hidden_tomb;						\
+        }													\
+        (hs).count++;										\
+        (hs).state[_hidden_idx] = 1;						\
+    }                                    					\
+    (hs).data[_hidden_idx] = _hidden_v;            			\
 })
 
 #define hashset_contains(hs, value) ({   					\
-    bool found = false;                  					\
-    if ((hs).capacity) {                 					\
-        size_t index =										\
-        	hashset_function(value, (hs).capacity); 		\
-        while ((hs).data[index] != 0) {  					\
-            if ((hs).data[index] == value) { 				\
-                found = true;            					\
-                break;                    					\
+    bool _hidden_found = false;          					\
+    if ((hs).capacity && (hs).state) {   					\
+        typeof(*(hs).data) _hidden_v = (value);				\
+        size_t _hidden_idx = hashset_function(_hidden_v, (hs).capacity);\
+        size_t _hidden_steps = 0;							\
+        while ((hs).state[_hidden_idx] != 0 && _hidden_steps < (hs).capacity) {\
+            if ((hs).state[_hidden_idx] == 1 && (hs).data[_hidden_idx] == _hidden_v) {\
+                _hidden_found = true;    					\
+                break;                   					\
             }                            					\
-            index = (index + 1) % (hs).capacity; 			\
+            _hidden_idx = (_hidden_idx + 1) % (hs).capacity;\
+            _hidden_steps++;								\
         }                                					\
     }                                    					\
-    found;                               					\
+    _hidden_found;                       					\
 })
 
 #define hashset_remove(hs, value) ({     					\
-    bool return_value = false;           					\
-    if ((hs).capacity) {                 					\
-        size_t index =										\
-        	hashset_function(value, (hs).capacity); 		\
-        while ((hs).data[index] != 0) {  					\
-            if ((hs).data[index] == value) {	 			\
-                (hs).data[index] = 0;     					\
+    bool _hidden_ret = false;            					\
+    if ((hs).capacity && (hs).state) {   					\
+        typeof(*(hs).data) _hidden_v = (value);				\
+        size_t _hidden_idx = hashset_function(_hidden_v, (hs).capacity);\
+        size_t _hidden_steps = 0;							\
+        while ((hs).state[_hidden_idx] != 0 && _hidden_steps < (hs).capacity) {\
+            if ((hs).state[_hidden_idx] == 1 && (hs).data[_hidden_idx] == _hidden_v) {\
+                (hs).state[_hidden_idx] = 2;				\
                 (hs).count--;            					\
-                return_value = true;     					\
+                _hidden_ret = true;      					\
                 break;                   					\
             }                            					\
-            index = (index + 1) % (hs).capacity; 			\
+            _hidden_idx = (_hidden_idx + 1) % (hs).capacity;\
+            _hidden_steps++;								\
         }                                					\
     }                                    					\
-    return_value;                        					\
+    _hidden_ret;                         					\
 })
 
 #define destroy_hashset(hs) ({           					\
-    free((hs).data);                     					\
+    CSTL_dealloc((hs).data);             					\
+    CSTL_dealloc((hs).state);								\
     (hs).data = NULL;                     					\
+    (hs).state = NULL;										\
     (hs).count = 0;                       					\
     (hs).capacity = 0;                    					\
 })
@@ -611,27 +645,27 @@
                         (q).head + (q).tail))
 
 #define queue_expand(q) ({                                  \
-    size_t new_capacity = (q).capacity ? 					\
+    size_t _hidden_new_cap = (q).capacity ? 				\
     	(q).capacity * 2 : 4; 								\
-    void *new_data = 										\
-    	CSTL_alloc(new_capacity * sizeof((q).data[0])); 	\
-    if (!new_data) {                                        \
+    size_t _hidden_old_size = (q).capacity ? queue_size(q) : 0;\
+    void *_hidden_new_data = 								\
+    	CSTL_alloc(_hidden_new_cap * sizeof((q).data[0])); 	\
+    if (!_hidden_new_data) {                                \
         fprintf(stderr, "Memory allocation failed\n");      \
         exit(EXIT_FAILURE);                                 \
     }                                                       \
     if ((q).capacity) {                                     \
-        size_t size = queue_size(q);                        \
-        for (size_t i = 0; i < size; i++) {                 \
-            ((typeof((q).data))new_data)[i] = 				\
+        for (size_t _hidden_i = 0; _hidden_i < _hidden_old_size; _hidden_i++) {\
+            ((typeof((q).data))_hidden_new_data)[_hidden_i] = \
             	(q).data[(q).head]; 						\
             (q).head = ((q).head + 1) % (q).capacity;       \
         }                                                   \
         CSTL_dealloc((q).data);                             \
     }                                                       \
-    (q).data = new_data;                                    \
+    (q).data = _hidden_new_data;                            \
     (q).head = 0;                                           \
-    (q).tail = queue_size(q);                               \
-    (q).capacity = new_capacity;                           	\
+    (q).tail = _hidden_old_size;                            \
+    (q).capacity = _hidden_new_cap;                        	\
 })
 
 #define queue_enqueue(q, element) ({                      	\
